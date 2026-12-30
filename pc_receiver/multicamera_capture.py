@@ -65,7 +65,10 @@ class CameraRecorder:
             self.process = await asyncio.create_subprocess_exec(
                 self.config.data['python'], '-u', str(Path(__file__).with_name('multicamera_worker.py')),
                 '--config', str(config_path.resolve()), '--output', str(self.root.resolve()),
-                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=self.log)
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=self.log,
+                # Off by default. The Kinesphere link sets it, so that Ctrl-C or a closed terminal reaches the
+                # link only, which then stops the worker over its pipe; the pipe's EOF still stops an orphan.
+                start_new_session=bool(self.config.data.get('workerNewSession', False)))
         finally:
             self.log.close()
         self.ready = asyncio.get_running_loop().create_future()

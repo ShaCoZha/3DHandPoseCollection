@@ -15,6 +15,16 @@ import time
 from pathlib import Path
 
 
+CLOCK_METHODS = {
+    # Who plays the "phone" of the arm message (phoneMinusPcMs, phoneEpochOffsetMs) and of each frame's
+    # phoneMonotonicMs / unixTimeMs. 'iphone': the iPhone that controls the capture (server.py). 'pc_wall': no
+    # phone; this PC's wall clock, time.time_ns(), in ms since 1970 (kinesphere_link.py: phoneEpochOffsetMs is 0,
+    # so phoneMonotonicMs and unixTimeMs are both the PC wall clock).
+    'iphone': 'camera latch -> PC monotonic -> iPhone frozen epoch',
+    'pc_wall': 'camera latch -> PC monotonic -> PC wall clock (time.time_ns); no iPhone',
+}
+
+
 def now_ms():
     return time.monotonic_ns() / 1e6
 
@@ -38,6 +48,7 @@ class Worker:
         self.summaries = {}
         self.threads = []
         self.reason = 'stopped'
+        self.tap = None  # small pictures of the frames being saved, for the Kinesphere link's page; see run()
 
     def run_camera(self, camera, spec, ready, expected_size):
         import PySpin
@@ -126,6 +137,10 @@ class Worker:
                     return best
 
                 initial = measure()
+                # The reset check compares each latch with this one: the first (the default), or, for a recording
+                # longer than 15 minutes (clockDiscontinuityReference 'previous'), the one before it, so that the
+                # slow drift of a free-running camera clock over an hour is not taken for a reset.
+                reference = initial
                 last_measure = now_ms()
                 previous_raw = previous_id = None
                 processor = PySpin.ImageProcessor()
@@ -139,8 +154,10 @@ class Worker:
                 while not self.stop.is_set():
                     if now_ms() - last_measure >= self.config['clockIntervalSeconds']*1000:
                         current = measure()
-                        if abs(current['cameraMinusPcMs'] - initial['cameraMinusPcMs']) > 100:
+                        if abs(current['cameraMinusPcMs'] - reference['cameraMinusPcMs']) > 100:
                             raise RuntimeError('Camera clock discontinuity >100 ms; check PTP/reset')
+                        if self.config.get('clockDiscontinuityReference') == 'previous':
+                            reference = current
                         last_measure = now_ms()
                     image = camera.GetNextImage(2000)
                     received = now_ms()
@@ -186,6 +203,8 @@ class Worker:
                         converted = processor.Convert(image, PySpin.PixelFormat_BGR8)
                         frame = converted.GetNDArray()
                         writer.write(frame)
+                        if self.tap is not None:  # after the frame is saved; costs a clock read, never raises
+                            self.tap.offer(name, frame)
                         del frame, converted
                         if previous_id is not None:
                             if frame_id <= previous_id:
@@ -239,11 +258,21 @@ class Worker:
         metadata = dict(schemaVersion=1, cameras=self.config['cameras'], units='metres',
                         calibrationSha256=hashlib.sha256(calibration_path.read_bytes()).hexdigest(),
                         calibrationSource=str(calibration_path), hardwareExposureSynchronized=False,
-                        clockMethod='camera latch -> PC monotonic -> iPhone frozen epoch',
+                        clockMethod=CLOCK_METHODS[self.config.get('clockReference', 'iphone')],
+                        clockReference=self.config.get('clockReference', 'iphone'),
                         rgbEncoding='BGR converted RGB video, mp4v lossy; 60-second segments')
         (self.output/'metadata.json').write_text(json.dumps(metadata, indent=2))
         if shutil.disk_usage(self.output).free < 1024**3:
             raise RuntimeError('Less than 1 GiB free disk space')
+        if self.config.get('livePreview'):
+            # Off unless the config has this key, and only the Kinesphere link sets it (an iPhone capture and a
+            # calibration take never do): a small JPEG of a frame already saved, about twice a second, for the
+            # booth's page. A failure here is noted and the capture goes on without the pictures.
+            try:
+                from preview_tap import FrameTap
+                self.tap = FrameTap.from_config(self.config['livePreview'], lambda: self.summaries)
+            except Exception as exc:
+                print(f'livePreview off: {type(exc).__name__}: {exc}', file=sys.stderr)
         system = PySpin.System.GetInstance()
         cameras = system.GetCameras()
         owned = []
@@ -286,7 +315,8 @@ class Worker:
                     elif not all(isinstance(message.get(k), (int,float)) and math.isfinite(message[k])
                                  for k in ('startPcMs','endPcMs','phoneMinusPcMs','phoneEpochOffsetMs','phoneSyncUncertaintyMs')):
                         error = 'Invalid arm clocks'
-                    elif message['startPcMs'] < now_ms()+1500 or not message['startPcMs'] < message['endPcMs'] <= message['startPcMs']+900000:
+                    elif (message['startPcMs'] < now_ms()+1500 or not message['startPcMs'] < message['endPcMs']
+                            <= message['startPcMs']+float(self.config.get('maxCaptureSeconds', 900))*1000):
                         error = 'Invalid capture window'
                     else:
                         self.armed = message
@@ -323,6 +353,8 @@ class Worker:
             cameras.Clear()
             gc.collect()
             system.ReleaseInstance()
+            if self.tap is not None:
+                self.tap.close()
 
     def finish(self, error=None):
         errors = [error] if error else []

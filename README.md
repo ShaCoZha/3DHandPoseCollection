@@ -1,6 +1,9 @@
 # 3DHandPoseCollection
 
-Four-camera RGB capture controlled by an iPhone, with Apple Watch IMU recording, WiLoR hand pose estimation, Anipose triangulation, per-joint reliability weighting, and synchronized replay with EIT measurement frames.
+Four-camera RGB capture with WiLoR hand pose estimation, Anipose triangulation and per-joint reliability weighting. Choose one controller for the booth.
+
+- **Kinesphere with Android and Wear OS** — [Run the booth link](#run-with-the-kinesphere-session-app) on the Linux camera PC. The session app can run on Windows. It controls the booth directly and receives watch data through the paired Android phones. This path needs no Apple hardware.
+- **iPhone with Apple Watch** — [Start the standalone receiver](#start-data-collection) for iPhone-controlled capture and the original multimodal replay workflow.
 
 The local project directory is `HandPoseCollection`; the GitHub repository is named `3DHandPoseCollection`.
 
@@ -21,6 +24,7 @@ The iPhone, Watch and Quest applications, EIT acquisition firmware, proprietary 
 ```text
 pc_receiver/       Capture, calibration, reconstruction and visualization modules
 scripts/run.py     Launcher that selects a configured Python environment
+scripts/booth.sh   Starts and stops the Kinesphere link from an SSH shell (start, stop, status, log)
 configs/           Portable configuration examples; local copies are Git-ignored
 tests/             Unit and protocol tests
 docs/              Synchronization protocol and weighted reconstruction explanation
@@ -84,6 +88,36 @@ python scripts/run.py collect --port 8769
 ```
 
 An existing receiver may already own port 8765. Stop the instance you intend to replace before starting another one; this launcher does not terminate other services.
+
+## Run with the Kinesphere session app
+
+For a Windows operator, keep PySpin and the booth link on Linux. The link uses Unix signal handlers and Linux process checks. Point it and each phone at the session PC's LAN address. The preview on port 8770 is for monitoring only.
+
+**Hand selection matters.** RGB covers the scene. The reconstruction pipeline selects a single side from `multicamera/config.json` (`hand` defaults to `right`). A prompt for the other hand does not change that setting. For a study that alternates sides, validate both sides on a pilot in separate processing copies with separate outputs and caches. Preserve the original recording and its configuration.
+
+The Kinesphere session app can check, start and stop the four cameras itself, as it does the multi-camera room. No iPhone is involved and port 8765 is not used:
+
+```bash
+python scripts/run.py kinesphere                                  # session app on this PC, port 8100
+python scripts/run.py kinesphere --url ws://<session app PC>:8100/ws/device
+```
+
+The link connects as device `handcams`, reconnects by itself, and never lets a dropped connection touch a recording. Stop it with Ctrl-C, which first stops a running recording cleanly. Stop `collect` before starting it: only one of the two may hold the cameras, and the link refuses to start while port 8765 is taken or another camera worker runs.
+
+Over SSH, start it detached, so it keeps running when the SSH session ends, and watch the cameras in a browser:
+
+```bash
+scripts/booth.sh start      # prints the camera page's address; also: status, log, stop
+```
+
+Forward port **8770** to your own PC (VS Code Remote-SSH: Ports panel > Forward a Port > 8770; plain ssh: `ssh -L 8770:127.0.0.1:8770 <this PC>`) and open `http://localhost:8770`: a live view of the four cameras for framing and focus, and the booth's state (session app connected, cameras found, recording, frames and dropped frames per camera, disk space, last error). The page starts and stops nothing. The cameras are open for the live view only while the page is in a visible tab and nothing records; a start takes them back first. Another port: `scripts/booth.sh start --page-port 8771`, or `"kinesphere": {"pagePort": 8771}` in the camera config (`0`: no page).
+
+- Recordings go to `data/dataset_kinesphere/<study>/<tag>-handcams/` (`-2`, `-3` for a later start of the same session), in the layout of an iPhone capture, without Watch files.
+- The time reference is this PC's wall clock (the session app's clock), not an iPhone; `capture.json` and `multicamera/metadata.json` say so. `python scripts/run.py process <recording>` works as for any recording.
+- Hand pose processing does not start after a stop unless `"kinesphere": {"autoProcess": true}` is set in the camera config.
+- The session app pulls the recording's small files (frame times, clock files, manifest, the calibration used), never the videos.
+
+Messages, files, settings and the clock mapping: [Kinesphere link](docs/KINESPHERE_LINK.md).
 
 ## Record and solve a calibration
 
@@ -151,13 +185,14 @@ For the baseline output, use `--method wilor` with `viz` and `export`, and `--at
 python scripts/run.py test
 ```
 
-These tests do not record from physical cameras. They do not substitute for a live capture check or calibration validation.
+These tests do not record from physical cameras. They do not substitute for a live capture check or calibration validation. The launcher runs them in the analysis environment; the Kinesphere link's WebSocket tests and the test of `scripts/booth.sh` need `websockets` and are skipped there. Run those with the receiver Python: `PYTHONPATH=pc_receiver python -m unittest discover -s tests -p "test_kinesphere_link.py"` and `-p "test_booth_page.py"`.
 
 ## Documentation and provenance
 
 - [Mechanics: detection, weighting and 3D consistency](MECHANICS.md)
 - [Weighted hand pose pipeline](docs/WEIGHTED_HANDPOSE_PIPELINE.md)
 - [Synchronization protocol and historical operating notes](docs/SYNCHRONIZED_CAPTURE.md)
+- [Kinesphere link: the session app starts and stops the cameras](docs/KINESPHERE_LINK.md)
 - [Local deployment and migration notes](docs/LOCAL_DEPLOYMENT.md)
 
 This repository was organized from the existing `pc_receiver` workspace. The original workspace remains available for running services and historical data. No raw participant recordings, model weights, local credentials, or virtual environments are included in Git.

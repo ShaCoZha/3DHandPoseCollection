@@ -64,6 +64,19 @@ def clean(array, digits=4):
     return np.where(np.isfinite(array),array,None).tolist()
 
 
+def watch_imu(session, capture):
+    """The Watch IMU rows on the recording's timeline. None were recorded here when the cameras were started by
+    the Kinesphere session app (kinesphere_link.py: the watch's data goes to the session app): then no rows."""
+    imu_path=session/'imudata_aligned.jsonl'
+    if not imu_path.exists():
+        if not (session/'imudata.jsonl').exists() and capture.get('source')=='kinesphere_link':
+            return []
+        from align_capture import align_file,calibration_points
+        clocks=rows(session/'clock_sync.jsonl')
+        align_file(session/'imudata.jsonl',imu_path,calibration_points(clocks,'watch'),capture['phoneEpochOffsetMs'])
+    return rows(imu_path)
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('session',type=Path)
     ap.add_argument('--method',choices=('wilor','poem','weighted'),default='wilor');args=ap.parse_args()
@@ -89,12 +102,7 @@ def main():
     pairs=rows(root/'frame_sets.jsonl');config=json.loads((root/'config.json').read_text())
     capture=json.loads((session/'capture.json').read_text());meta=json.loads((session/'timestamp.json').read_text())
     calibration_meta=json.loads((root/'metadata.json').read_text())
-    imu_path=session/'imudata_aligned.jsonl'
-    if not imu_path.exists():
-        from align_capture import align_file,calibration_points
-        clocks=rows(session/'clock_sync.jsonl')
-        align_file(session/'imudata.jsonl',imu_path,calibration_points(clocks,'watch'),capture['phoneEpochOffsetMs'])
-    imu=rows(imu_path)
+    imu=watch_imu(session,capture)
     origin=float(meta['startedAtUnixMs']);duration=(meta['stoppedAtUnixMs']-origin)/1000
     times=(p['unixTimeMs']-origin)/1000
     assert len(pairs)==len(times)==w['keypoints'].shape[1]

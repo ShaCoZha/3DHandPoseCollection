@@ -42,5 +42,10 @@
   },
   "weightedHandpose": true,
   "reliabilityPython": "~/environments/handpose/bin/python",
-  "exposureTimeUs": 2000.0
+  "exposureTimeUs": 2000.0,
+  "kinesphere": {
+    "url": "ws://127.0.0.1:8100/ws/device",
+    "autoProcess": false,
+    "pagePort": 8770
+  }
 }

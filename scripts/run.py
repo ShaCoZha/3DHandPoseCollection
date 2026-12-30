@@ -16,7 +16,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--config', type=Path, default=ROOT/'configs/multicamera.local.json')
     ap.add_argument('--dry-run', action='store_true', help='Print the command without running it')
-    ap.add_argument('task', choices=['collect', 'process', 'weighted', 'record-calibration',
+    ap.add_argument('task', choices=['collect', 'kinesphere', 'process', 'weighted', 'record-calibration',
         'detect-board', 'solve-calibration', 'viz', 'eit', 'export', 'export-clean', 'serve', 'test', 'check'])
     ap.add_argument('arguments', nargs=argparse.REMAINDER)
     args = ap.parse_args()
@@ -28,7 +28,8 @@ def main():
     receiver = str(Path(env.get('receiverPython', sys.executable)).expanduser())
     analysis = data.get('reliabilityPython', data.get('regularizationPython', data['wilorPython']))
     script, python = {
-        'collect': ('server.py', receiver), 'process': ('process_multicamera.py', receiver),
+        'collect': ('server.py', receiver), 'kinesphere': ('kinesphere_link.py', receiver),
+        'process': ('process_multicamera.py', receiver),
         'weighted': ('process_weighted_handpose.py', receiver),
         'record-calibration': ('record_calibration.py', receiver),
         'detect-board': ('calibrate_multicamera_recording.py', analysis),
@@ -46,6 +47,10 @@ def main():
     if args.task == 'collect':
         extra = ['--host', '0.0.0.0', '--port', '8765', '--pose-source', 'multicamera',
                  '--camera-config', str(config.path), '--dataset-dir', str(ROOT/'data/dataset_multicamera'), *extra]
+    if args.task == 'kinesphere':
+        # The hand booth as a device of the Kinesphere session app (role handcams): no iPhone, no port 8765.
+        # Its own options follow: --url ws://<session app>:8100/ws/device, --dataset-dir <folder>.
+        extra = ['--camera-config', str(config.path), *extra]
     if args.task == 'record-calibration':
         extra = ['--config', str(config.path), '--output-root', str(ROOT/'data/calibration_captures'), *extra]
     if args.task == 'test':
